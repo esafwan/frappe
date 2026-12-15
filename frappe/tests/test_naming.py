@@ -22,6 +22,7 @@ from frappe.model.naming import (
 	revert_series_if_last,
 )
 from frappe.tests import IntegrationTestCase
+from frappe.tests.test_query_builder import db_type_is, run_only_if
 from frappe.utils import now_datetime, nowdate, nowtime
 
 
@@ -54,6 +55,38 @@ class TestNaming(IntegrationTestCase):
 		self.assertEqual(getseries(key, 5), "00001")
 		self.assertEqual(getseries(key, 5), "00002")
 		self.assertEqual(frappe.db.get_value("Series", key, "current", order_by="name"), 2)
+
+	@run_only_if(db_type_is.MARIADB)
+	def test_getseries_after_concurrent_use_under_snapshot_isolation(self):
+		"""A transaction that read before another one used the series still gets the next number."""
+		if not frappe.db.has_snapshot_isolation:
+			self.skipTest("MariaDB server without innodb_snapshot_isolation")
+
+		key = f"snapshot-series-{frappe.generate_hash()}"
+		getseries(key, 5)
+		frappe.db.commit()
+		self.addCleanup(self._delete_committed_series, key)
+
+		with self.primary_connection():
+			previous = frappe.db.sql("SELECT @@SESSION.innodb_snapshot_isolation")[0][0]
+			frappe.db.sql("SET SESSION innodb_snapshot_isolation = ON")
+			try:
+				# first read of the transaction fixes its snapshot
+				frappe.db.get_value("Series", key, "current", order_by="name")
+
+				with self.secondary_connection():
+					self.assertEqual(getseries(key, 5), "00002")
+					frappe.db.commit()
+
+				self.assertEqual(getseries(key, 5), "00003")
+				frappe.db.rollback()
+			finally:
+				frappe.db.sql("SET SESSION innodb_snapshot_isolation = %s", (previous,))
+
+	def _delete_committed_series(self, key):
+		frappe.db.rollback()
+		frappe.db.delete("Series", {"name": key})
+		frappe.db.commit()
 
 	def test_field_autoname_name_sync(self):
 		country = frappe.get_last_doc("Country")
