@@ -1,6 +1,7 @@
 import datetime
 import re
 from contextlib import contextmanager
+from functools import cached_property
 
 import MySQLdb
 from MySQLdb._mysql import escape_string
@@ -267,6 +268,11 @@ class MariaDBDatabase(MariaDBConnectionUtil, MariaDBExceptionUtil, Database):
 			"Autocomplete": ("varchar", self.VARCHAR_LEN),
 			"JSON": ("json", ""),
 		}
+
+	@cached_property
+	def has_snapshot_isolation(self) -> bool:
+		"""Whether the server has `innodb_snapshot_isolation` (MariaDB 10.6.18+, 10.11.8+, 11.4.2+)."""
+		return bool(self.sql("SHOW VARIABLES LIKE 'innodb_snapshot_isolation'"))
 
 	def get_database_size(self):
 		"""Return database size in MB."""

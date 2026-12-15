@@ -436,8 +436,15 @@ def determine_consecutive_week_number(datetime):
 
 def getseries(key, digits):
 	if frappe.db.db_type == "mariadb":
+		# The counter must move from the latest committed value, not from this transaction's
+		# snapshot. With innodb_snapshot_isolation (ON by default since MariaDB 11.6.2), the upsert
+		# fails with error 1020 when another transaction used the series after this one's first
+		# read, and MariaDB rolls back the whole transaction. The row lock still serializes callers.
+		skip_snapshot_check = (
+			"SET STATEMENT innodb_snapshot_isolation=OFF FOR " if frappe.db.has_snapshot_isolation else ""
+		)
 		frappe.db.sql(
-			"""INSERT INTO `tabSeries` (`name`, `current`) VALUES (%s, 1)
+			f"""{skip_snapshot_check}INSERT INTO `tabSeries` (`name`, `current`) VALUES (%s, 1)
 			ON DUPLICATE KEY UPDATE `current` = `current` + 1""",
 			(key,),
 		)
